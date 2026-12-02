@@ -74,9 +74,9 @@ namespace LensReader {
     internal static class Books {
         const int Limit = 32 * 1024 * 1024;
         static readonly HashSet<string> Blocks = new HashSet<string>(new[]{"p","div","section","article","li","br","h1","h2","h3","h4","h5","h6","title","subtitle","tr","stanza","v","empty-line"}, StringComparer.OrdinalIgnoreCase);
-        internal static Book Read(string file) {
+        internal static Book Read(string file,string fallbackTitle=null) {
             string ext = Path.GetExtension(file).ToLowerInvariant();
-            var title = Path.GetFileNameWithoutExtension(file);
+            var title = fallbackTitle??Path.GetFileNameWithoutExtension(file);
             string body;
             var chapters=new List<Chapter>();
             var labels=new List<string>();

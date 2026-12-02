@@ -34,6 +34,9 @@ namespace LensReader {
         readonly TextBlock clarityPreview=new TextBlock {Text="示例",Padding=new Thickness(4,1,4,1),Margin=new Thickness(5,0,0,0)};
         readonly Border menuPanel=new Border();
         readonly Grid controls=new Grid();
+        readonly DockPanel shelf=new DockPanel {Margin=new Thickness(14,7,14,8)};
+        readonly ListBox shelfList=new ListBox();
+        readonly TextBlock shelfEmpty=new TextBlock {Text="书架还是空的，导入一本小说开始阅读。",VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Center};
         readonly DockPanel directory=new DockPanel { Margin=new Thickness(12,8,12,8) };
         readonly ListBox chapterList=new ListBox();
         readonly TextBox chapterSearch=new TextBox {MinWidth=90,Margin=new Thickness(5,0,0,3)};
@@ -55,6 +58,8 @@ namespace LensReader {
         internal bool LightInk=true;
         internal string Notice="";
         internal event Action Import,Quit,Changed,Concealed;
+        internal event Action Shelf;
+        internal event Action<LibraryEntry> BookSelected;
         internal Book Current { get { return book; } }
         internal int Offset { get { return start; } }
         internal string Displayed { get { return text.Text; } }
@@ -77,11 +82,22 @@ namespace LensReader {
                 TextOptions.SetTextFormattingMode(t,TextFormattingMode.Display);
                 TextOptions.SetTextRenderingMode(t,TextRenderingMode.Grayscale);
             }
-            menuPanel.Child=controls;controls.Children.Add(menu);controls.Children.Add(directory);controls.Children.Add(dimensions);
-            menuPanel.Background=new SolidColorBrush(Color.FromRgb(39,41,43));
-            menuPanel.CornerRadius=new CornerRadius(8); menuPanel.Margin=new Thickness(5);
+            using(var stream=typeof(PageWindow).Assembly.GetManifestResourceStream("LensReader.Theme.xaml"))
+                controls.Resources=(ResourceDictionary)System.Windows.Markup.XamlReader.Load(stream);
+            menuPanel.Child=controls;
+            var menuScroll=new ScrollViewer {Content=menu,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
+            controls.Children.Add(menuScroll);controls.Children.Add(directory);controls.Children.Add(dimensions);controls.Children.Add(shelf);
+            shelf.Visibility=Visibility.Collapsed;
+            menuPanel.Background=new SolidColorBrush(Color.FromRgb(32,38,40));
+            menuPanel.BorderBrush=new SolidColorBrush(Color.FromRgb(70,83,80));menuPanel.BorderThickness=new Thickness(1);
+            menuPanel.CornerRadius=new CornerRadius(12); menuPanel.Margin=new Thickness(3);
             menuPanel.Visibility=Visibility.Collapsed; surface.Children.Add(menuPanel);
-            info.Foreground=Brushes.WhiteSmoke; menu.Children.Add(info);
+            info.Foreground=Brushes.WhiteSmoke;info.FontSize=14;info.FontWeight=FontWeights.SemiBold;
+            info.TextTrimming=TextTrimming.CharacterEllipsis;menu.Children.Add(info);
+            var navigation=new WrapPanel {HorizontalAlignment=HorizontalAlignment.Center};menu.Children.Add(navigation);
+            Button(navigation,"我的书架",delegate {if(Shelf!=null)Shelf();}).Style=(Style)controls.Resources["AccentButton"];
+            Button(navigation,"章节目录",OpenDirectory);
+            Button(navigation,"导入小说",delegate {if(Import!=null)Import();});
             var clarityRow=new StackPanel {Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center,Margin=new Thickness(0,0,0,4)};
             clarityRow.Children.Add(clarityLabel);clarityRow.Children.Add(claritySlider);clarityRow.Children.Add(clarityPreview);menu.Children.Add(clarityRow);
             System.Windows.Automation.AutomationProperties.SetName(claritySlider,"文字清晰度");
@@ -99,12 +115,27 @@ namespace LensReader {
                 ShadePercent=value;ApplyShade();Notify();
             };
             var row=new WrapPanel {HorizontalAlignment=HorizontalAlignment.Center}; menu.Children.Add(row);
-            Button(row,"导入小说",delegate {if(Import!=null) Import();});
-            Button(row,"章节目录",OpenDirectory);Button(row,"窗口大小",OpenDimensions);
+            Button(row,"窗口大小",OpenDimensions);
             Button(row,"字号 −",delegate {ChangeSize(-1);}); Button(row,"字号 +",delegate {ChangeSize(1);});
             Button(row,"切换粗细",delegate {Bold=!Bold;previous.Clear();RefreshPage();Notify();});
             Button(row,"切换字色",delegate {if(backdrop==null) LightInk=!LightInk;else InvertSampledInk=!InvertSampledInk; RefreshPage(); Notify();});
             Button(row,"继续阅读",delegate {Menu(false);}); Button(row,"退出",delegate {if(Quit!=null) Quit();});
+            var shelfHeader=new DockPanel();DockPanel.SetDock(shelfHeader,Dock.Top);shelf.Children.Add(shelfHeader);
+            var shelfActions=new WrapPanel();DockPanel.SetDock(shelfActions,Dock.Right);shelfHeader.Children.Add(shelfActions);
+            Button(shelfActions,"＋ 导入",delegate {if(Import!=null)Import();});
+            Button(shelfActions,"返回",delegate {Menu(true);});
+            shelfHeader.Children.Add(new TextBlock {Text="我的书架",FontSize=17,FontWeight=FontWeights.SemiBold,VerticalAlignment=VerticalAlignment.Center});
+            var openBar=new DockPanel();DockPanel.SetDock(openBar,Dock.Bottom);shelf.Children.Add(openBar);
+            var openButtons=new WrapPanel {HorizontalAlignment=HorizontalAlignment.Right};openBar.Children.Add(openButtons);
+            var openBook=Button(openButtons,"继续阅读",OpenSelectedBook);openBook.Style=(Style)controls.Resources["AccentButton"];
+            openBook.IsEnabled=false;shelfList.SelectionChanged+=delegate {openBook.IsEnabled=shelfList.SelectedItem!=null;};
+            var shelfBody=new Grid();shelf.Children.Add(shelfBody);
+            shelfList.ItemTemplate=(DataTemplate)controls.Resources["LibraryRow"];
+            shelfBody.Children.Add(shelfList);shelfBody.Children.Add(shelfEmpty);
+            shelfList.MouseDoubleClick+=delegate(object sender,MouseButtonEventArgs e) {
+                if(ItemsControl.ContainerFromElement(shelfList,e.OriginalSource as DependencyObject)!=null)OpenSelectedBook();
+            };
+            shelfList.KeyDown+=delegate(object sender,KeyEventArgs e){if(e.Key==Key.Enter){e.Handled=true;OpenSelectedBook();}};
             var searchBar=new DockPanel();DockPanel.SetDock(searchBar,Dock.Top);directory.Children.Add(searchBar);
             searchBar.Children.Add(new TextBlock {Text="搜索章节",Foreground=Brushes.WhiteSmoke,VerticalAlignment=VerticalAlignment.Center});
             searchBar.Children.Add(chapterSearch);chapterSearch.TextChanged+=delegate {FilterChapters();};
@@ -231,8 +262,16 @@ namespace LensReader {
         }
         internal void Menu(bool show) {
             menuPanel.Visibility=show?Visibility.Visible:Visibility.Collapsed;menu.Visibility=Visibility.Visible;
-            dimensions.Visibility=directory.Visibility=Visibility.Collapsed;if(show) {shadeSlider.Value=ShadePercent;claritySlider.Value=Clarity;UpdateInfo();}
+            shelf.Visibility=dimensions.Visibility=directory.Visibility=Visibility.Collapsed;if(show) {shadeSlider.Value=ShadePercent;claritySlider.Value=Clarity;UpdateInfo();}
         }
+        internal void ShowShelf(IList<LibraryEntry> entries,LibraryEntry active) {
+            Menu(true);menu.Visibility=Visibility.Collapsed;shelf.Visibility=Visibility.Visible;
+            shelfList.ItemsSource=entries.ToList();shelfList.SelectedItem=active??entries.FirstOrDefault();
+            shelfEmpty.Visibility=entries.Count==0?Visibility.Visible:Visibility.Collapsed;
+            if(shelfList.SelectedItem!=null)shelfList.ScrollIntoView(shelfList.SelectedItem);
+            shelfList.Focus();
+        }
+        void OpenSelectedBook(){if(BookSelected!=null && shelfList.SelectedItem!=null)BookSelected((LibraryEntry)shelfList.SelectedItem);}
         void OpenDirectory() {
             menu.Visibility=Visibility.Collapsed;directory.Visibility=Visibility.Visible;
             chapterSearch.Clear();FilterChapters();chapterList.Focus();

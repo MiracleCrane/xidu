@@ -18,6 +18,7 @@ $references = $assemblies | ForEach-Object { '/reference:' + (Join-Path $framewo
 $sources = (Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'src') -Filter '*.cs' -File).FullName
 $outputDir = New-Item -ItemType Directory -Force -Path (Join-Path $PSScriptRoot 'bin')
 $exe = Join-Path $outputDir.FullName 'Xidu.exe'
-& $compiler /nologo /utf8output /target:winexe /platform:anycpu /optimize+ /codepage:65001 /main:LensReader.Program "/out:$exe" $references $sources
+$theme = Join-Path $PSScriptRoot 'src\Theme.xaml'
+& $compiler /nologo /utf8output /target:winexe /platform:anycpu /optimize+ /codepage:65001 /main:LensReader.Program "/out:$exe" "/resource:$theme,LensReader.Theme.xaml" $references $sources
 if ($LASTEXITCODE -ne 0) { throw "Build failed ($LASTEXITCODE)." }
 Write-Output $exe
