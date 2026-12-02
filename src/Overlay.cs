@@ -268,11 +268,14 @@ namespace LensReader {
             return lo;
         }
         void ApplyShade() {
-            shade.Background=backdrop==null?new SolidColorBrush(LightInk?Color.FromRgb(40,42,53):Color.FromRgb(249,249,249)):backdrop.Fill;
+            var fallback=LightInk?Color.FromRgb(40,42,53):Color.FromRgb(249,249,249);
+            shade.Background=backdrop==null?new SolidColorBrush(fallback):backdrop.Fill;
             shade.Opacity=ShadePercent/100.0;
             shadeLabel.Text="字边衬底  "+ShadePercent+"%";
             bool light=backdrop==null?LightInk:backdrop.Dark!=InvertSampledInk;
-            text.Foreground=backdrop!=null && !InvertSampledInk?backdrop.Ink:(light?LightText:DarkText);
+            text.Foreground=InvertSampledInk?(light?LightText:DarkText):
+                backdrop==null?new SolidColorBrush(Backdrop.PageInk(fallback)):backdrop.Ink;
+            contrastTint.Opacity=InvertSampledInk?0.62:0;
             contrastTint.Background=light?Brushes.Black:Brushes.White;
         }
         static readonly Brush LightText=Brushes.White,DarkText=Brushes.Black;

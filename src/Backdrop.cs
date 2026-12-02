@@ -25,15 +25,13 @@ namespace LensReader {
                 return Estimate(bitmap,scale);
             }
         }
-        // Estimate the surface and its contrasting text separately from the same samples.
+        // Each cell votes with its most frequent surface colour, filtering out sparse text.
         internal static Backdrop Estimate(Bitmap bitmap,float scale,Backdrop previous=null,Rectangle? sampleArea=null) {
             var region=sampleArea??new Rectangle(0,0,bitmap.Width,bitmap.Height);
             int cell=Math.Max(12,(int)Math.Round(24*scale));
             int cols=(region.Width+cell-1)/cell, rows=(region.Height+cell-1)/cell;
             var pixels=new byte[checked(cols*rows*4)];
-            var candidates=new int[cols*rows];
             var counts=new int[32768];var touched=new List<int>(81);
-            int darkCells=0;
             int width=region.Width,height=region.Height,stride=width*4;
             var lines=new byte[stride*9];
             var data=bitmap.LockBits(region,System.Drawing.Imaging.ImageLockMode.ReadOnly,System.Drawing.Imaging.PixelFormat.Format32bppRgb);
@@ -52,64 +50,36 @@ namespace LensReader {
                             if(counts[key]++==0)touched.Add(key);
                             if(counts[key]>best){best=counts[key];pick=n;}
                         }
-                        int bg=Rgb(lines,pick),candidate=0;double bestScore=0;
-                        double luminance=Luminance(bg);
-                        foreach(int key in touched) {
-                            int rgb=((key>>10)*8+4)<<16 | (((key>>5)&31)*8+4)<<8 | ((key&31)*8+4);
-                            double ratio=Contrast(luminance,Luminance(rgb));
-                            // Text cores usually recur, separated from the surface by antialiasing shades.
-                            if(counts[key]>=2 && counts[key]<=32 && ratio>=2.5) {
-                                double score=Math.Sqrt(counts[key])*ratio;
-                                if(score>bestScore){bestScore=score;candidate=rgb;}
-                            }
-                            counts[key]=0;
-                        }
-                        candidates[y*cols+x]=candidate;
+                        foreach(int key in touched) counts[key]=0;
                         touched.Clear();
                         int k=(y*cols+x)*4;Buffer.BlockCopy(lines,pick,pixels,k,3);pixels[k+3]=255;
-                        if(pixels[k+2]*299+pixels[k+1]*587+pixels[k]*114<128000)darkCells++;
                     }
                 }
             } finally {bitmap.UnlockBits(data);}
-            var ink=PageInk(pixels,candidates);
-            if(previous!=null && previous.columns==cols && pixels.SequenceEqual(previous.colors) && ink==previous.Ink.Color) return previous;
+            if(previous!=null && previous.columns==cols && pixels.SequenceEqual(previous.colors)) return previous;
             var image=BitmapSource.Create(cols,rows,96,96,PixelFormats.Bgra32,null,pixels,cols*4);
             image.Freeze();
             var brush=new ImageBrush(image){Stretch=Stretch.Fill};brush.Freeze();
-            var foreground=new SolidColorBrush(ink);
+            // Cluster close surface shades, then retain the hue of the largest area.
+            var dominant=Enumerable.Range(0,cols*rows).Select(i=>Rgb(pixels,4*i))
+                .GroupBy(c=>c & 0xf0f0f0).OrderByDescending(group=>group.Count()).First();
+            var surface=System.Windows.Media.Color.FromRgb((byte)dominant.Average(c=>c>>16),
+                (byte)dominant.Average(c=>(c>>8)&255),(byte)dominant.Average(c=>c&255));
+            bool dark=IsDark(surface);
+            var foreground=new SolidColorBrush(PageInk(surface));
             foreground.Freeze();
-            return new Backdrop(brush,foreground,darkCells*2>=cols*rows,pixels,cols);
+            return new Backdrop(brush,foreground,dark,pixels,cols);
         }
-        static readonly double[] linear=Enumerable.Range(0,256).Select(i=>{
-            double s=i/255.0;return s<=0.04045?s/12.92:Math.Pow((s+0.055)/1.055,2.4);
-        }).ToArray();
         static int Rgb(byte[] b,int i){return b[i+2]<<16|b[i+1]<<8|b[i];}
-        static double Luminance(int c){return .2126*linear[c>>16]+.7152*linear[(c>>8)&255]+.0722*linear[c&255];}
-        static double Contrast(double a,double b){return (Math.Max(a,b)+.05)/(Math.Min(a,b)+.05);}
-        static System.Windows.Media.Color PageInk(byte[] background,int[] candidates) {
-            // Group similar antialiased text colours so an isolated link or heading
-            // does not outweigh the main body text. Blank cells supply no ink votes.
-            var group=candidates.Where(c=>c!=0).GroupBy(c=>c & 0xe0e0e0)
-                .OrderByDescending(g=>g.Sum(c=>Luminance(c)>.92 ? .65 : 1.0)).FirstOrDefault();
-            var surfaces=new double[candidates.Length];
-            for(int i=0;i<surfaces.Length;i++) surfaces[i]=Luminance(Rgb(background,4*i));
-            Array.Sort(surfaces);
-            double surface=surfaces[surfaces.Length/2];
-            int target=surface<.179?255:0;
-            int neutral=target==255?189:68;
-            int r=neutral,gc=neutral,b=neutral;
-            if(group!=null) {
-                r=(int)group.Average(c=>c>>16);
-                gc=(int)group.Average(c=>(c>>8)&255);
-                b=(int)group.Average(c=>c&255);
-            }
-            while(Contrast(surface,Luminance(r<<16|gc<<8|b))<4.5) {
-                int bias=target==255?3:0;
-                r=(3*r+target+bias)/4;
-                gc=(3*gc+target+bias)/4;
-                b=(3*b+target+bias)/4;
-            }
-            return System.Windows.Media.Color.FromRgb((byte)r,(byte)gc,(byte)b);
+        static bool IsDark(System.Windows.Media.Color color) {
+            return 299*color.R+587*color.G+114*color.B<128000;
+        }
+        internal static System.Windows.Media.Color PageInk(System.Windows.Media.Color surface) {
+            int toward=IsDark(surface)?255:0;
+            return System.Windows.Media.Color.FromRgb(Nudge(surface.R,toward),Nudge(surface.G,toward),Nudge(surface.B,toward));
+        }
+        static byte Nudge(byte channel,int toward) {
+            return (byte)Math.Round(channel+0.22*(toward-channel));
         }
     }
 }
