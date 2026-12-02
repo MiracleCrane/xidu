@@ -10,12 +10,12 @@ using Brush=System.Windows.Media.Brush;
 namespace LensReader {
     internal sealed class Backdrop {
         internal readonly Brush Fill;
-        internal readonly SolidColorBrush Ink;
+        internal readonly System.Windows.Media.Color Surface;
         internal readonly bool Dark;
         readonly byte[] colors;
         readonly int columns;
-        Backdrop(Brush fill,SolidColorBrush ink,bool dark,byte[] colors,int columns) {
-            Fill=fill;Ink=ink;Dark=dark;this.colors=colors;this.columns=columns;
+        Backdrop(Brush fill,System.Windows.Media.Color surface,byte[] colors,int columns) {
+            Fill=fill;Surface=surface;Dark=IsDark(surface);this.colors=colors;this.columns=columns;
         }
 
         internal static Backdrop Sample(Rectangle area,float scale) {
@@ -65,21 +65,18 @@ namespace LensReader {
                 .GroupBy(c=>c & 0xf0f0f0).OrderByDescending(group=>group.Count()).First();
             var surface=System.Windows.Media.Color.FromRgb((byte)dominant.Average(c=>c>>16),
                 (byte)dominant.Average(c=>(c>>8)&255),(byte)dominant.Average(c=>c&255));
-            bool dark=IsDark(surface);
-            var foreground=new SolidColorBrush(PageInk(surface));
-            foreground.Freeze();
-            return new Backdrop(brush,foreground,dark,pixels,cols);
+            return new Backdrop(brush,surface,pixels,cols);
         }
         static int Rgb(byte[] b,int i){return b[i+2]<<16|b[i+1]<<8|b[i];}
         static bool IsDark(System.Windows.Media.Color color) {
             return 299*color.R+587*color.G+114*color.B<128000;
         }
-        internal static System.Windows.Media.Color PageInk(System.Windows.Media.Color surface) {
+        internal static System.Windows.Media.Color PageInk(System.Windows.Media.Color surface,int clarity) {
             int toward=IsDark(surface)?255:0;
-            return System.Windows.Media.Color.FromRgb(Nudge(surface.R,toward),Nudge(surface.G,toward),Nudge(surface.B,toward));
+            return System.Windows.Media.Color.FromRgb(Nudge(surface.R,toward,clarity),Nudge(surface.G,toward,clarity),Nudge(surface.B,toward,clarity));
         }
-        static byte Nudge(byte channel,int toward) {
-            return (byte)Math.Round(channel+0.22*(toward-channel));
+        static byte Nudge(byte channel,int toward,int clarity) {
+            return (byte)Math.Round(channel+clarity/100.0*(toward-channel));
         }
     }
 }

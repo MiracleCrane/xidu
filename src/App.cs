@@ -102,6 +102,7 @@ namespace LensReader {
                 Page.SizePx=Math.Max(11,Math.Min(24,(int?)x.Attribute("size")??15));
                 Page.LightInk=(bool?)x.Attribute("lightInk")??true;
                 Page.ShadePercent=Math.Max(0,Math.Min(100,(int?)x.Attribute("shade")??100));
+                Page.Clarity=Math.Max(15,Math.Min(100,(int?)x.Attribute("clarity")??PageWindow.DefaultClarity));
                 Page.InvertSampledInk=(bool?)x.Attribute("invertSampledInk")??false;
                 Page.Bold=(bool?)x.Attribute("bold")??true;
                 Page.PreferredWidth=Math.Max(340,Math.Min(1400,(int?)x.Attribute("width")??568));
@@ -144,7 +145,7 @@ namespace LensReader {
                 var x=new XElement("reading",new XAttribute("path",Page.Current.PathName),new XAttribute("offset",Page.Offset),
                     new XAttribute("size",Page.SizePx),new XAttribute("lightInk",Page.LightInk),new XAttribute("bold",Page.Bold),
                     new XAttribute("width",Page.PreferredWidth),new XAttribute("height",Page.PreferredHeight),new XAttribute("shade",Page.ShadePercent),
-                    new XAttribute("invertSampledInk",Page.InvertSampledInk));
+                    new XAttribute("invertSampledInk",Page.InvertSampledInk),new XAttribute("clarity",Page.Clarity));
                 string tmp=stateFile+".tmp"; x.Save(tmp);
                 if(File.Exists(stateFile)) File.Replace(tmp,stateFile,null); else File.Move(tmp,stateFile);
                 dirty=false;

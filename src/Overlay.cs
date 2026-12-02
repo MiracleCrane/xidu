@@ -27,6 +27,11 @@ namespace LensReader {
         readonly Slider shadeSlider=new Slider {Minimum=0,Maximum=100,TickFrequency=5,SmallChange=5,LargeChange=10,IsSnapToTickEnabled=true,IsMoveToPointEnabled=true,Width=146,VerticalAlignment=VerticalAlignment.Center};
         readonly TextBlock shadeLabel=new TextBlock {Foreground=Brushes.WhiteSmoke,Width=105,VerticalAlignment=VerticalAlignment.Center};
         internal int ShadePercent=100;
+        internal const int DefaultClarity=22;
+        internal int Clarity=DefaultClarity;
+        readonly Slider claritySlider=new Slider {Minimum=15,Maximum=100,TickFrequency=1,IsSnapToTickEnabled=true,IsMoveToPointEnabled=true,Width=146,VerticalAlignment=VerticalAlignment.Center};
+        readonly TextBlock clarityLabel=new TextBlock {Foreground=Brushes.WhiteSmoke,Width=105,VerticalAlignment=VerticalAlignment.Center};
+        readonly TextBlock clarityPreview=new TextBlock {Text="示例",Padding=new Thickness(4,1,4,1),Margin=new Thickness(5,0,0,0)};
         readonly Border menuPanel=new Border();
         readonly Grid controls=new Grid();
         readonly DockPanel directory=new DockPanel { Margin=new Thickness(12,8,12,8) };
@@ -77,6 +82,14 @@ namespace LensReader {
             menuPanel.CornerRadius=new CornerRadius(8); menuPanel.Margin=new Thickness(5);
             menuPanel.Visibility=Visibility.Collapsed; surface.Children.Add(menuPanel);
             info.Foreground=Brushes.WhiteSmoke; menu.Children.Add(info);
+            var clarityRow=new StackPanel {Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center,Margin=new Thickness(0,0,0,4)};
+            clarityRow.Children.Add(clarityLabel);clarityRow.Children.Add(claritySlider);clarityRow.Children.Add(clarityPreview);menu.Children.Add(clarityRow);
+            System.Windows.Automation.AutomationProperties.SetName(claritySlider,"文字清晰度");
+            claritySlider.ValueChanged+=delegate {
+                int value=(int)claritySlider.Value;
+                if(value==Clarity)return;
+                Clarity=value;InvertSampledInk=false;ApplyShade();Notify();
+            };
             var shadeRow=new StackPanel {Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center,Margin=new Thickness(0,0,0,5)};
             shadeRow.Children.Add(shadeLabel);shadeRow.Children.Add(shadeSlider);menu.Children.Add(shadeRow);
             System.Windows.Automation.AutomationProperties.SetName(shadeSlider,"字边衬底");
@@ -218,7 +231,7 @@ namespace LensReader {
         }
         internal void Menu(bool show) {
             menuPanel.Visibility=show?Visibility.Visible:Visibility.Collapsed;menu.Visibility=Visibility.Visible;
-            dimensions.Visibility=directory.Visibility=Visibility.Collapsed;if(show) {shadeSlider.Value=ShadePercent;UpdateInfo();}
+            dimensions.Visibility=directory.Visibility=Visibility.Collapsed;if(show) {shadeSlider.Value=ShadePercent;claritySlider.Value=Clarity;UpdateInfo();}
         }
         void OpenDirectory() {
             menu.Visibility=Visibility.Collapsed;directory.Visibility=Visibility.Visible;
@@ -273,8 +286,11 @@ namespace LensReader {
             shade.Opacity=ShadePercent/100.0;
             shadeLabel.Text="字边衬底  "+ShadePercent+"%";
             bool light=backdrop==null?LightInk:backdrop.Dark!=InvertSampledInk;
-            text.Foreground=InvertSampledInk?(light?LightText:DarkText):
-                backdrop==null?new SolidColorBrush(Backdrop.PageInk(fallback)):backdrop.Ink;
+            var surfaceColor=backdrop==null?fallback:backdrop.Surface;
+            text.Foreground=InvertSampledInk?(light?LightText:DarkText):new SolidColorBrush(Backdrop.PageInk(surfaceColor,Clarity));
+            clarityLabel.Text="文字清晰度  "+Clarity+"%";
+            clarityPreview.Background=new SolidColorBrush(surfaceColor);
+            clarityPreview.Foreground=text.Foreground;
             contrastTint.Opacity=InvertSampledInk?0.62:0;
             contrastTint.Background=light?Brushes.Black:Brushes.White;
         }
