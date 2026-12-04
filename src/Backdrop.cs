@@ -14,6 +14,8 @@ namespace LensReader {
         internal readonly bool Dark;
         readonly byte[] colors;
         readonly int columns;
+        [ThreadStatic] static byte[] scratchCounts;
+        [ThreadStatic] static int[] scratchTouched;
         Backdrop(Brush fill,System.Windows.Media.Color surface,byte[] colors,int columns) {
             Fill=fill;Surface=surface;Dark=IsDark(surface);this.colors=colors;this.columns=columns;
         }
@@ -31,28 +33,34 @@ namespace LensReader {
             int cell=Math.Max(12,(int)Math.Round(24*scale));
             int cols=(region.Width+cell-1)/cell, rows=(region.Height+cell-1)/cell;
             var pixels=new byte[checked(cols*rows*4)];
-            var counts=new int[32768];var touched=new List<int>(81);
-            int width=region.Width,height=region.Height,stride=width*4;
-            var lines=new byte[stride*9];
+            var counts=scratchCounts??(scratchCounts=new byte[32768]);
+            var touched=scratchTouched??(scratchTouched=new int[81]);
+            int width=region.Width,height=region.Height;
             var data=bitmap.LockBits(region,System.Drawing.Imaging.ImageLockMode.ReadOnly,System.Drawing.Imaging.PixelFormat.Format32bppRgb);
             try {
+                IntPtr scan0=data.Scan0;
+                int rawStride=data.Stride;
                 for(int y=0;y<rows;y++) {
                     int y0=y*height/rows,y1=(y+1)*height/rows;
-                    for(int j=0;j<9;j++) {
-                        int sy=y0+(2*j+1)*(y1-y0)/18;
-                        Marshal.Copy(IntPtr.Add(data.Scan0,sy*data.Stride),lines,j*stride,stride);
-                    }
                     for(int x=0;x<cols;x++) {
-                        int x0=x*width/cols,x1=(x+1)*width/cols,best=0,pick=0;
+                        int x0=x*width/cols,x1=(x+1)*width/cols,best=0,pick=0,touchedCount=0;
                         for(int j=0;j<9;j++) for(int i=0;i<9;i++) {
-                            int n=j*stride+4*(x0+(2*i+1)*(x1-x0)/18);
-                            int key=((lines[n+2]>>3)<<10)|((lines[n+1]>>3)<<5)|(lines[n]>>3);
-                            if(counts[key]++==0)touched.Add(key);
-                            if(counts[key]>best){best=counts[key];pick=n;}
+                            int sy=y0+(2*j+1)*(y1-y0)/18;
+                            int sx=x0+(2*i+1)*(x1-x0)/18;
+                            int px=Marshal.ReadInt32(scan0,sy*rawStride+sx*4);
+                            int b=px&255, g=(px>>8)&255, r=(px>>16)&255;
+                            int key=((r>>3)<<10)|((g>>3)<<5)|(b>>3);
+                            byte c=counts[key];
+                            if(c==0) touched[touchedCount++]=key;
+                            counts[key]=++c;
+                            if(c>best){best=c;pick=px;}
                         }
-                        foreach(int key in touched) counts[key]=0;
-                        touched.Clear();
-                        int k=(y*cols+x)*4;Buffer.BlockCopy(lines,pick,pixels,k,3);pixels[k+3]=255;
+                        for(int t=0;t<touchedCount;t++) counts[touched[t]]=0;
+                        int k=(y*cols+x)*4;
+                        pixels[k]=(byte)(pick&255);
+                        pixels[k+1]=(byte)((pick>>8)&255);
+                        pixels[k+2]=(byte)((pick>>16)&255);
+                        pixels[k+3]=255;
                     }
                 }
             } finally {bitmap.UnlockBits(data);}

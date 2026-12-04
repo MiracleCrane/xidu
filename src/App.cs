@@ -3,11 +3,14 @@ using System.IO;
 using System.Collections.Generic;
 using System.Linq;
 using System.Drawing;
+using System.Runtime;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Threading;
 using System.Xml.Linq;
 using Forms=System.Windows.Forms;
 
@@ -27,12 +30,15 @@ namespace LensReader {
         LibraryEntry current;
         readonly string libraryFolder;
         readonly Task restored;
+        readonly DispatcherTimer idleTrim=new DispatcherTimer {Interval=TimeSpan.FromSeconds(60)};
         internal Reader(string file) {
             stateFile=file;
             libraryFolder=Path.Combine(Path.GetDirectoryName(file),"Books");
             Page.Import+=Pick; Page.Quit+=delegate {Application.Current.Shutdown();};
             Page.Shelf+=ShowShelf;Page.BookSelected+=SelectBook;
-            Page.Changed+=delegate {dirty=true;Save();}; Page.Concealed+=Save;
+            Page.Changed+=delegate {dirty=true;Save();};
+            Page.Concealed+=delegate {Save();idleTrim.Stop();idleTrim.Start();};
+            idleTrim.Tick+=delegate {idleTrim.Stop();if(!closing && !Page.IsVisible) TrimWorkingSet();};
             Page.Closing+=delegate(object s,System.ComponentModel.CancelEventArgs e) {if(!closing && !Application.Current.Dispatcher.HasShutdownStarted){ e.Cancel=true; Page.Conceal(); }};
             input=new MouseInput(Trigger);
             resumeItem=trayMenu.Items.Add("继续阅读",null,delegate {Trigger();});
@@ -57,6 +63,17 @@ namespace LensReader {
         [DllImport("user32")] static extern bool SetForegroundWindow(IntPtr hwnd);
         [DllImport("user32")] static extern bool SetWindowPos(IntPtr hwnd,IntPtr order,int x,int y,int w,int h,uint flags);
         [DllImport("user32")] static extern bool PostMessage(IntPtr hwnd,uint message,IntPtr w,IntPtr l);
+        [DllImport("kernel32")] static extern IntPtr GetCurrentProcess();
+        [DllImport("kernel32")] static extern bool SetProcessWorkingSetSize(IntPtr process,IntPtr min,IntPtr max);
+        static void TrimWorkingSet() {
+            try { SetProcessWorkingSetSize(GetCurrentProcess(),new IntPtr(-1),new IntPtr(-1)); } catch {}
+        }
+        static void ReclaimMemory() {
+            GCSettings.LargeObjectHeapCompactionMode=GCLargeObjectHeapCompactionMode.CompactOnce;
+            GC.Collect(2,GCCollectionMode.Forced,true,true);
+            GC.WaitForPendingFinalizers();
+            GC.Collect(2,GCCollectionMode.Forced,true,true);
+        }
         static Icon BookIcon() {
             using(var bmp=new Bitmap(32,32))
             using(var g=Graphics.FromImage(bmp))
@@ -87,6 +104,7 @@ namespace LensReader {
         internal async void Trigger() {
             await restored;
             if(closing) return;
+            idleTrim.Stop();
             if(loading) {wakeAfterLoad=true; return;}
             if(!picking) {Page.Reveal(Forms.Cursor.Position);return;}
             IntPtr hwnd=ActiveDialog();
@@ -122,10 +140,12 @@ namespace LensReader {
                 else if(!string.IsNullOrEmpty(path)) await ImportFile(path,offset);
                 else Page.Load(Book.Demo(),offset);
             } catch { if(!closing) Page.Notice="上次的书未能读取，可从书架选择或重新导入"; }
+            finally { if(!closing) { ReclaimMemory(); if(!Page.IsVisible) { idleTrim.Stop(); idleTrim.Start(); } } }
         }
         internal async void ShowShelf() {
             await restored;
             if(closing)return;
+            idleTrim.Stop();
             if(picking || loading){Trigger();return;}
             Page.Reveal(Forms.Cursor.Position);
             Page.ShowShelf(library,current);
@@ -158,6 +178,7 @@ namespace LensReader {
             Save();
             Page.Load(book,entry.Offset);current=entry;Page.Notice="";
             dirty=true;Save();
+            ReclaimMemory();
         }
         async void Pick() {
             await restored;
@@ -203,13 +224,14 @@ namespace LensReader {
         }
         public void Dispose() {
             if(closing) return;
-            closing=true; Save(); tray.Visible=false;tray.Dispose();trayMenu.Dispose();trayIcon.Dispose();
+            closing=true; idleTrim.Stop(); Save(); tray.Visible=false;tray.Dispose();trayMenu.Dispose();trayIcon.Dispose();
             input.Dispose(); Page.Conceal();dialogOwner.Dispose();
         }
     }
     internal static class Program {
         [STAThread] static void Main(string[] args) {
             try {Native.SetProcessDpiAwareness(2);} catch {Native.SetProcessDPIAware();}
+            System.Windows.Media.RenderOptions.ProcessRenderMode=RenderMode.SoftwareOnly;
             bool owner;
             using(var showShelf=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\XiduPageReader_ShowShelf_5216B"))
             using(var mutex=new Mutex(true,@"Local\XiduPageReader_5216B",out owner)) {

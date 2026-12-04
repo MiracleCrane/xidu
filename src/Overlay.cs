@@ -16,6 +16,9 @@ namespace LensReader {
         readonly Grid surface=new Grid();
         readonly Border shade=new Border {IsHitTestVisible=false};
         readonly Border contrastTint=new Border {IsHitTestVisible=false,Opacity=0.62};
+        readonly SolidColorBrush fallbackShadeBrush=new SolidColorBrush();
+        readonly SolidColorBrush sampledTextBrush=new SolidColorBrush();
+        readonly SolidColorBrush previewBgBrush=new SolidColorBrush();
         Backdrop backdrop;
         readonly DispatcherTimer liveColor=new DispatcherTimer {Interval=TimeSpan.FromMilliseconds(250)};
         int sampleVersion;
@@ -262,7 +265,9 @@ namespace LensReader {
         }
         internal void Menu(bool show) {
             menuPanel.Visibility=show?Visibility.Visible:Visibility.Collapsed;menu.Visibility=Visibility.Visible;
-            shelf.Visibility=dimensions.Visibility=directory.Visibility=Visibility.Collapsed;if(show) {shadeSlider.Value=ShadePercent;claritySlider.Value=Clarity;UpdateInfo();}
+            shelf.Visibility=dimensions.Visibility=directory.Visibility=Visibility.Collapsed;
+            if(show) {shadeSlider.Value=ShadePercent;claritySlider.Value=Clarity;UpdateInfo();}
+            else {chapterList.ItemsSource=null;shelfList.ItemsSource=null;}
         }
         internal void ShowShelf(IList<LibraryEntry> entries,LibraryEntry active) {
             Menu(true);menu.Visibility=Visibility.Collapsed;shelf.Visibility=Visibility.Visible;
@@ -321,14 +326,17 @@ namespace LensReader {
         }
         void ApplyShade() {
             var fallback=LightInk?Color.FromRgb(40,42,53):Color.FromRgb(249,249,249);
-            shade.Background=backdrop==null?new SolidColorBrush(fallback):backdrop.Fill;
+            fallbackShadeBrush.Color=fallback;
+            shade.Background=backdrop==null?(Brush)fallbackShadeBrush:backdrop.Fill;
             shade.Opacity=ShadePercent/100.0;
             shadeLabel.Text="字边衬底  "+ShadePercent+"%";
             bool light=backdrop==null?LightInk:backdrop.Dark!=InvertSampledInk;
             var surfaceColor=backdrop==null?fallback:backdrop.Surface;
-            text.Foreground=InvertSampledInk?(light?LightText:DarkText):new SolidColorBrush(Backdrop.PageInk(surfaceColor,Clarity));
+            if(InvertSampledInk) text.Foreground=light?LightText:DarkText;
+            else { sampledTextBrush.Color=Backdrop.PageInk(surfaceColor,Clarity); text.Foreground=sampledTextBrush; }
             clarityLabel.Text="文字清晰度  "+Clarity+"%";
-            clarityPreview.Background=new SolidColorBrush(surfaceColor);
+            previewBgBrush.Color=surfaceColor;
+            clarityPreview.Background=previewBgBrush;
             clarityPreview.Foreground=text.Foreground;
             contrastTint.Opacity=InvertSampledInk?0.62:0;
             contrastTint.Background=light?Brushes.Black:Brushes.White;
@@ -411,6 +419,7 @@ namespace LensReader {
             catch(System.ComponentModel.Win32Exception) {backdrop=null;}
             catch(System.Runtime.InteropServices.ExternalException) {backdrop=null;}
             wheel=0;RefreshPage();Show();Place(point);Activate();outside.Start();liveColor.Start();
+            if(shade.OpacityMask==Brushes.Transparent) UpdateGlyphMask();
         }
         System.Drawing.Rectangle Place(Pt point) {
             var area=Forms.Screen.FromPoint(point).Bounds;
@@ -431,7 +440,9 @@ namespace LensReader {
         }
         internal void Conceal() {
             if(!IsVisible) return;
-            sampleVersion++;liveColor.Stop();outside.Stop();CancelPress(); Menu(false); Hide(); if(Concealed!=null) Concealed();
+            sampleVersion++;liveColor.Stop();outside.Stop();CancelPress(); Menu(false); Hide();
+            backdrop=null;shade.Background=null;shade.OpacityMask=Brushes.Transparent;
+            if(Concealed!=null) Concealed();
         }
     }
 }
